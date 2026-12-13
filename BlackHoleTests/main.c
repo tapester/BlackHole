@@ -163,6 +163,13 @@ int main(int argc, const char * argv[]) {
     assert(BlackHole_GetPropertyData(gAudioServerPlugInDriverRef, kObjectID_PlugIn, 0, &address, sizeof(CFStringRef), &qualifier, sizeof(translated), &size, &translated) == 0);
     assert(translated == kObjectID_Device);
     CFRelease(deviceUID);
+    CFStringRef boxUID = get_box_uid();
+    CFStringRef boxQualifier = boxUID;
+    translated = 999;
+    address.mSelector = kAudioPlugInPropertyTranslateUIDToBox;
+    assert(BlackHole_GetPropertyData(gAudioServerPlugInDriverRef, kObjectID_PlugIn, 0, &address, sizeof(CFStringRef), &boxQualifier, sizeof(translated), &size, &translated) == 0);
+    assert(translated == kObjectID_Box);
+    CFRelease(boxUID);
     
     // Non-finite volume/pitch values are rejected and leave state unchanged
     UInt32 numberChanged = 0;
@@ -226,6 +233,43 @@ int main(int argc, const char * argv[]) {
     assert(ioScaled[0] == 0);
     free(gRingBuffer);
     gRingBuffer = NULL;
+    
+    // Stale reads after silence return zeros (no replayed audio); the next write is heard cleanly
+    UInt32 muteOffValue = 0;
+    address.mSelector = kAudioBooleanControlPropertyValue;
+    assert(BlackHole_SetControlPropertyData(gAudioServerPlugInDriverRef, kObjectID_Mute_Input_Master, 0, &address, 0, NULL, sizeof(UInt32), &muteOffValue, &numberChanged, changedAddresses) == 0);
+    gRingBuffer = calloc(kRing_Buffer_Frame_Size * kNumber_Of_Channels, sizeof(Float32));
+    assert(gRingBuffer != NULL);
+    AudioServerPlugInIOCycleInfo staleCycle = {0};
+    Float32 staleIn[8] = {7, 7, 7, 7, 7, 7, 7, 7};
+    Float32 staleOut[8] = {9, 9, 9, 9, 9, 9, 9, 9};
+    staleCycle.mOutputTime.mSampleTime = 5000;
+    staleCycle.mInputTime.mSampleTime = 5000;
+    assert(BlackHole_DoIOOperation(gAudioServerPlugInDriverRef, kObjectID_Device, kObjectID_Stream_Output, 0, kAudioServerPlugInIOOperationWriteMix, 4, &staleCycle, staleIn, NULL) == 0);
+    staleCycle.mInputTime.mSampleTime = 6000;
+    assert(BlackHole_DoIOOperation(gAudioServerPlugInDriverRef, kObjectID_Device, kObjectID_Stream_Input, 0, kAudioServerPlugInIOOperationReadInput, 4, &staleCycle, staleOut, NULL) == 0);
+    assert(staleOut[0] == 0 && staleOut[3] == 0);
+    staleCycle.mOutputTime.mSampleTime = 6000;
+    Float32 freshIn[8] = {3, 3, 3, 3, 3, 3, 3, 3};
+    assert(BlackHole_DoIOOperation(gAudioServerPlugInDriverRef, kObjectID_Device, kObjectID_Stream_Output, 0, kAudioServerPlugInIOOperationWriteMix, 4, &staleCycle, freshIn, NULL) == 0);
+    assert(BlackHole_DoIOOperation(gAudioServerPlugInDriverRef, kObjectID_Device, kObjectID_Stream_Input, 0, kAudioServerPlugInIOOperationReadInput, 4, &staleCycle, staleOut, NULL) == 0);
+    assert(staleOut[0] == 3 && staleOut[3] == 3);
+    free(gRingBuffer);
+    gRingBuffer = NULL;
+    
+    // Zero timestamp catches up all elapsed periods after a stall
+    gDevice_HostTicksPerFrame = 1000.0;
+    gDevice_AdjustedTicksPerFrame = 1000.0;
+    gClockSource_Value = 0;
+    gDevice_PreviousTicks = 0;
+    gDevice_NumberTimeStamps = 0;
+    gDevice_AnchorHostTime = mach_absolute_time() - 5 * kDevice_RingBufferSize * 1000;
+    Float64 stampSampleTime = 0;
+    UInt64 stampHostTime = 0;
+    UInt64 stampSeed = 0;
+    assert(BlackHole_GetZeroTimeStamp(gAudioServerPlugInDriverRef, kObjectID_Device, 0, &stampSampleTime, &stampHostTime, &stampSeed) == 0);
+    assert(stampSampleTime >= 5 * kDevice_RingBufferSize);
+    assert(stampSeed == 1);
     
     return 0;
 }

@@ -17,7 +17,7 @@ fi
 scriptsDir=$(mktemp -d)
 trap 'rm -rf "$scriptsDir"' EXIT
 
-for channels in 2 16 64 128 256; do
+for channels in 2 8 16 64 128 256; do
 
 	# create script
 	echo \
@@ -27,7 +27,7 @@ file="/Library/Audio/Plug-Ins/HAL/BlackHole'$channels'ch.driver"
 
 if [ -d "$file" ] ; then
     sudo rm -R "$file"
-    sudo killall coreaudiod
+    killall -9 coreaudiod
 fi' > "$scriptsDir/postinstall"
 
 	chmod 755 "$scriptsDir/postinstall"

@@ -35,7 +35,7 @@ To sponsor this project visit https://github.com/sponsors/ExistentialAudio
 
 ## Features
 
-- Builds 2, 16, 64, 128, and 256 audio channels versions
+- Builds 2, 8, 16, 64, 128, and 256 audio channels versions
 - Customizable channel count, latency, hidden devices
 - Customizable mirror device to allow for a hidden input or output
 - Supports 8kHz, 16kHz, 44.1kHz, 48kHz, 88.2kHz, 96kHz, 176.4kHz, 192kHz, 352.8kHz, 384kHz, 705.6kHz and 768kHz sample rates
@@ -73,7 +73,7 @@ To sponsor this project visit https://github.com/sponsors/ExistentialAudio
 
 1. Delete the BlackHole driver with the terminal command:
    
-    `rm -R /Library/Audio/Plug-Ins/HAL/BlackHoleXch.driver` 
+    `sudo rm -R /Library/Audio/Plug-Ins/HAL/BlackHoleXch.driver` 
    
    Be sure to replace `X` with either `2`, `16`, or `64`.
    

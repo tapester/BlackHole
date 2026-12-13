@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.1.0/)
 and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.html).
 
+## [0.7.2] - 2026-12-13
+- Fixed control list enumeration reading past the device object list
+- Fixed UID translation for the hidden mirror device and plug-in owned objects
+- Fixed Start/Stop IO counter races and the zero timestamp lock
+- Fixed NaN volume/pitch values poisoning audio and the device clock
+- Fixed simultaneous output to the main and mirror devices overwriting instead of mixing
+- Fixed box name not being saved across restarts
+- Fixed volume scalar/decibel conversions disagreeing, and made input/output volume and mute act independently
+- Fixed the whole ring buffer being cleared in the audio thread after silence (256ch build)
+- Fixed the zero timestamp lagging after polling stalls, and channel labels beyond the first two channels
+- Installer now requires macOS 12.0 (matching the driver binary); the uninstaller restarts CoreAudio correctly and an 8ch uninstaller now exists
+- Added CI tests and a clang build fallback for machines without full Xcode
+
+
 ## [0.7.1] - 2025-07-03
 - Updated preinstall and postinstall scripts
 - Fixed firmware version to match driver version

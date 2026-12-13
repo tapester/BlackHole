@@ -27,11 +27,6 @@
 #pragma mark Macros
 //==================================================================================================
 
-#if TARGET_RT_BIG_ENDIAN
-#define    FourCCToCString(the4CC)    { ((char*)&the4CC)[0], ((char*)&the4CC)[1], ((char*)&the4CC)[2], ((char*)&the4CC)[3], 0 }
-#else
-#define    FourCCToCString(the4CC)    { ((char*)&the4CC)[3], ((char*)&the4CC)[2], ((char*)&the4CC)[1], ((char*)&the4CC)[0], 0 }
-#endif
 
 #ifndef __MAC_12_0
 #define kAudioObjectPropertyElementMain kAudioObjectPropertyElementMaster
@@ -155,18 +150,13 @@ struct ObjectInfo {
 #endif
 
 #ifndef kPlugIn_BundleID
-#define                             kPlugIn_BundleID                    "audio.existential.BlackHole2ch"
+#define                             kPlugIn_BundleID                    "audio.existential.BlackHole"
 #endif
 
 #ifndef kPlugIn_Icon
 #define                             kPlugIn_Icon                        "BlackHole.icns"
 #endif
 
-#ifndef kHas_Driver_Name_Format
-#define                             kHas_Driver_Name_Format             true
-#endif
-
-#if kHas_Driver_Name_Format
 #define                             kDriver_Name_Format                 "%ich"
 #define                             kBox_UID                            kDriver_Name kDriver_Name_Format "_UID"
 #define                             kDevice_UID                         kDriver_Name kDriver_Name_Format "_UID"
@@ -183,22 +173,6 @@ struct ObjectInfo {
 #endif
 
 
-#else
-#define                             kBox_UID                            kDriver_Name "_UID"
-#define                             kDevice_UID                         kDriver_Name "_UID"
-#define                             kDevice2_UID                        kDriver_Name "_2_UID"
-#define                             kDevice_ModelUID                    kDriver_Name "_ModelUID"
-
-
-#ifndef kDevice_Name
-#define                             kDevice_Name                        kDriver_Name " "
-#endif
-
-#ifndef kDevice2_Name
-#define                             kDevice2_Name                       kDriver_Name " Mirror"
-#endif
-
-#endif
 
 #ifndef kDevice_IsHidden
 #define                             kDevice_IsHidden                    false
@@ -275,7 +249,6 @@ static Float64                      gDevice_HostTicksPerFrame           = 0.0;
 static Float64                      gDevice_AdjustedTicksPerFrame       = 0.0;
 static Float64                      gDevice_PreviousTicks               = 0.0;
 static UInt64                       gDevice_NumberTimeStamps            = 0;
-static Float64                      gDevice_AnchorSampleTime            = 0.0;
 static UInt64                       gDevice_AnchorHostTime              = 0;
 
 static bool                         gStream_Input_IsActive              = true;
@@ -438,14 +411,7 @@ static AudioServerPlugInDriverRef            gAudioServerPlugInDriverRef        
 
 
 #define RETURN_FORMATTED_STRING(_string_fmt)                          \
-if(kHas_Driver_Name_Format)                                           \
-{                                                                     \
-	return CFStringCreateWithFormat(NULL, NULL, CFSTR(_string_fmt), kNumber_Of_Channels); \
-}                                                                     \
-else                                                                  \
-{                                                                     \
-	return CFStringCreateWithCString(NULL, _string_fmt, kCFStringEncodingUTF8); \
-}
+	return CFStringCreateWithFormat(NULL, NULL, CFSTR(_string_fmt), kNumber_Of_Channels);
 
 static CFStringRef get_box_uid(void)          { RETURN_FORMATTED_STRING(kBox_UID) }
 static CFStringRef get_device_uid(void)       { RETURN_FORMATTED_STRING(kDevice_UID) }
@@ -484,121 +450,50 @@ static Float32 volume_from_scalar(Float32 scalar)
 	return volume_from_decibel(decibel);
 }
 
-static UInt32 device_object_list_size(AudioObjectPropertyScope scope, AudioObjectID objectID) {
+enum DeviceListKind
+{
+    kDeviceListKindAll,
+    kDeviceListKindStreams,
+    kDeviceListKindControls
+};
+
+static UInt32 device_list_size(AudioObjectPropertyScope scope, AudioObjectID objectID, enum DeviceListKind kind) {
     
+    const struct ObjectInfo* list = NULL;
+    UInt32 listSize = 0;
     switch (objectID) {
         case kObjectID_Device:
-            {
-                if (scope == kAudioObjectPropertyScopeGlobal)
-                {
-                    return kDevice_ObjectListSize;
-                }
-
-                UInt32 count = 0;
-                for (UInt32 i = 0; i < kDevice_ObjectListSize; i++)
-                {
-                    count += (kDevice_ObjectList[i].scope == scope);
-                }
-
-                return count;
-            }
-            break;
-            
-        case kObjectID_Device2:
-            {
-                if (scope == kAudioObjectPropertyScopeGlobal)
-                {
-                    return kDevice2_ObjectListSize;
-                }
-
-                UInt32 count = 0;
-                for (UInt32 i = 0; i < kDevice2_ObjectListSize; i++)
-                {
-                    count += (kDevice2_ObjectList[i].scope == scope);
-                }
-
-                return count;
-            }
-            break;
-            
-        default:
-            return 0;
-            break;
-    }
-}
-
-static UInt32 device_stream_list_size(AudioObjectPropertyScope scope, AudioObjectID objectID) {
-    
-    switch (objectID) {
-        case kObjectID_Device:
-            {
-                UInt32 count = 0;
-                for (UInt32 i = 0; i < kDevice_ObjectListSize; i++)
-                {
-                    count += (kDevice_ObjectList[i].type == kObjectType_Stream && (kDevice_ObjectList[i].scope == scope || scope == kAudioObjectPropertyScopeGlobal));
-                }
-
-                return count;
-            }
-            break;
-            
-        case kObjectID_Device2:
-            {
-                UInt32 count = 0;
-                for (UInt32 i = 0; i < kDevice2_ObjectListSize; i++)
-                {
-                    count += (kDevice2_ObjectList[i].type == kObjectType_Stream && (kDevice2_ObjectList[i].scope == scope || scope == kAudioObjectPropertyScopeGlobal));
-                }
-
-                return count;
-            }
-            break;
-            
-        default:
-            return 0;
-            break;
-    }
-    
-
-}
-
-static UInt32 device_control_list_size(AudioObjectPropertyScope scope, AudioObjectID objectID) {
-    
-    pthread_mutex_lock(&gPlugIn_StateMutex);
-    bool pitchEnabled = gPitch_Adjust_Enabled;
-    pthread_mutex_unlock(&gPlugIn_StateMutex);
-    
-    switch (objectID) {
-        case kObjectID_Device:
-        {
-            
-            UInt32 count = 0;
-            for (UInt32 i = 0; i < kDevice_ObjectListSize; i++)
-            {
-                count += (kDevice_ObjectList[i].type == kObjectType_Control && (pitchEnabled || kDevice_ObjectList[i].id != kObjectID_Pitch_Adjust) && (kDevice_ObjectList[i].scope == scope || scope == kAudioObjectPropertyScopeGlobal));
-            }
-
-            return count;
-        }
+            list = kDevice_ObjectList;
+            listSize = kDevice_ObjectListSize;
             break;
         case kObjectID_Device2:
-        {
-            
-            UInt32 count = 0;
-            for (UInt32 i = 0; i < kDevice2_ObjectListSize; i++)
-            {
-                count += (kDevice2_ObjectList[i].type == kObjectType_Control && (pitchEnabled || kDevice2_ObjectList[i].id != kObjectID_Pitch_Adjust) && (kDevice2_ObjectList[i].scope == scope || scope == kAudioObjectPropertyScopeGlobal));
-            }
-
-            return count;
-        }
+            list = kDevice2_ObjectList;
+            listSize = kDevice2_ObjectListSize;
             break;
-            
         default:
             return 0;
-            break;
     }
-
+    
+    bool pitchEnabled = false;
+    if (kind == kDeviceListKindControls)
+    {
+        pthread_mutex_lock(&gPlugIn_StateMutex);
+        pitchEnabled = gPitch_Adjust_Enabled;
+        pthread_mutex_unlock(&gPlugIn_StateMutex);
+    }
+    
+    UInt32 count = 0;
+    for (UInt32 i = 0; i < listSize; i++)
+    {
+        bool typeMatches = (kind == kDeviceListKindAll) ||
+            ((kind == kDeviceListKindStreams) && (list[i].type == kObjectType_Stream)) ||
+            ((kind == kDeviceListKindControls) && (list[i].type == kObjectType_Control));
+        bool scopeMatches = (list[i].scope == scope || scope == kAudioObjectPropertyScopeGlobal);
+        bool pitchVisible = (kind != kDeviceListKindControls || pitchEnabled || list[i].id != kObjectID_Pitch_Adjust);
+        count += (typeMatches && scopeMatches && pitchVisible);
+    }
+    
+    return count;
 }
 
 static UInt32 minimum(UInt32 a, UInt32 b) {
@@ -1516,18 +1411,6 @@ static OSStatus	BlackHole_GetPlugInPropertyData(AudioServerPlugInDriverRef inDri
 
 			if(CFStringCompare(*((CFStringRef*)inQualifierData), boxUID, 0) == kCFCompareEqualTo)
 			{
-				CFStringRef formattedString = CFStringCreateWithFormat(NULL, NULL, CFSTR(kBox_UID), kNumber_Of_Channels);
-				if(CFStringCompare(*((CFStringRef*)inQualifierData), formattedString, 0) == kCFCompareEqualTo)
-				{
-					*((AudioObjectID*)outData) = kObjectID_Box;
-				}
-				else
-				{
-					*((AudioObjectID*)outData) = kAudioObjectUnknown;
-				}
-				*outDataSize = sizeof(AudioObjectID);
-				CFRelease(formattedString);
-
 				*((AudioObjectID*)outData) = kObjectID_Box;
 			}
 			else
@@ -2325,7 +2208,7 @@ static OSStatus	BlackHole_GetDevicePropertyDataSize(AudioServerPlugInDriverRef i
 			break;
 			
 		case kAudioObjectPropertyOwnedObjects:
-            *outDataSize = device_object_list_size(inAddress->mScope, inObjectID) * sizeof(AudioObjectID);
+            *outDataSize = device_list_size(inAddress->mScope, inObjectID, kDeviceListKindAll) * sizeof(AudioObjectID);
 			break;
 
 		case kAudioDevicePropertyDeviceUID:
@@ -2369,11 +2252,11 @@ static OSStatus	BlackHole_GetDevicePropertyDataSize(AudioServerPlugInDriverRef i
 			break;
 
 		case kAudioDevicePropertyStreams:
-            *outDataSize = device_stream_list_size(inAddress->mScope, inObjectID) * sizeof(AudioObjectID);
+            *outDataSize = device_list_size(inAddress->mScope, inObjectID, kDeviceListKindStreams) * sizeof(AudioObjectID);
 			break;
 
 		case kAudioObjectPropertyControlList:
-            *outDataSize = device_control_list_size(inAddress->mScope, inObjectID) * sizeof(AudioObjectID);
+            *outDataSize = device_list_size(inAddress->mScope, inObjectID, kDeviceListKindControls) * sizeof(AudioObjectID);
 			break;
 
 		case kAudioDevicePropertySafetyOffset:
@@ -2490,7 +2373,7 @@ static OSStatus	BlackHole_GetDevicePropertyData(AudioServerPlugInDriverRef inDri
 			//	Calculate the number of items that have been requested. Note that this
 			//	number is allowed to be smaller than the actual size of the list. In such
 			//	case, only that number of items will be returned
-            theNumberItemsToFetch = minimum(inDataSize / sizeof(AudioObjectID), device_object_list_size(inAddress->mScope, inObjectID));
+            theNumberItemsToFetch = minimum(inDataSize / sizeof(AudioObjectID), device_list_size(inAddress->mScope, inObjectID, kDeviceListKindAll));
 
             //    fill out the list with the right objects
             switch (inObjectID) {
@@ -2624,10 +2507,6 @@ static OSStatus	BlackHole_GetDevicePropertyData(AudioServerPlugInDriverRef inDri
             //    we need to take both the state lock to check this value for thread safety.
             FailWithAction(inDataSize < sizeof(UInt32), theAnswer = kAudioHardwareBadPropertySizeError, Done, "BlackHole_GetDevicePropertyData: not enough space for the return value of kAudioDevicePropertyDeviceIsRunning for the device");
             pthread_mutex_lock(&gPlugIn_StateMutex);
-            if (inObjectID == kObjectID_Device) {
-                *((UInt32*)outData) = ((gDevice_IOIsRunning > 0) > 0) ? 1 : 0;
-            }
-            
             switch (inObjectID) {
                 case kObjectID_Device:
                     *((UInt32*)outData) = ((gDevice_IOIsRunning > 0) > 0) ? 1 : 0;
@@ -2676,7 +2555,7 @@ static OSStatus	BlackHole_GetDevicePropertyData(AudioServerPlugInDriverRef inDri
 			//	Calculate the number of items that have been requested. Note that this
 			//	number is allowed to be smaller than the actual size of the list. In such
 			//	case, only that number of items will be returned
-            theNumberItemsToFetch = minimum(inDataSize / sizeof(AudioObjectID), device_stream_list_size(inAddress->mScope, inObjectID));
+            theNumberItemsToFetch = minimum(inDataSize / sizeof(AudioObjectID), device_list_size(inAddress->mScope, inObjectID, kDeviceListKindStreams));
 
             //    fill out the list with as many objects as requested
             switch (inObjectID) {
@@ -2712,7 +2591,7 @@ static OSStatus	BlackHole_GetDevicePropertyData(AudioServerPlugInDriverRef inDri
 			//	number is allowed to be smaller than the actual size of the list. In such
 			//	case, only that number of items will be returned
 
-            theNumberItemsToFetch = minimum(inDataSize / sizeof(AudioObjectID), device_control_list_size(inAddress->mScope, inObjectID));
+            theNumberItemsToFetch = minimum(inDataSize / sizeof(AudioObjectID), device_list_size(inAddress->mScope, inObjectID, kDeviceListKindControls));
 
             //    fill out the list with as many objects as requested
             switch (inObjectID) {
@@ -2833,7 +2712,9 @@ static OSStatus	BlackHole_GetDevicePropertyData(AudioServerPlugInDriverRef inDri
 				((AudioChannelLayout*)outData)->mNumberChannelDescriptions = kNumber_Of_Channels;
 				for(theItemIndex = 0; theItemIndex < kNumber_Of_Channels; ++theItemIndex)
 				{
-					((AudioChannelLayout*)outData)->mChannelDescriptions[theItemIndex].mChannelLabel = kAudioChannelLabel_Left + theItemIndex;
+					((AudioChannelLayout*)outData)->mChannelDescriptions[theItemIndex].mChannelLabel =
+						(theItemIndex == 0) ? kAudioChannelLabel_Left :
+						(theItemIndex == 1) ? kAudioChannelLabel_Right : kAudioChannelLabel_Unknown;
 					((AudioChannelLayout*)outData)->mChannelDescriptions[theItemIndex].mChannelFlags = 0;
 					((AudioChannelLayout*)outData)->mChannelDescriptions[theItemIndex].mCoordinates[0] = 0;
 					((AudioChannelLayout*)outData)->mChannelDescriptions[theItemIndex].mCoordinates[1] = 0;
@@ -4356,7 +4237,6 @@ static OSStatus	BlackHole_StartIO(AudioServerPlugInDriverRef inDriver, AudioObje
     if ((gDevice_IOIsRunning || gDevice2_IOIsRunning) && gRingBuffer == NULL)
     {
         gDevice_NumberTimeStamps = 0;
-        gDevice_AnchorSampleTime = 0;
         gDevice_AnchorHostTime = mach_absolute_time();
         gDevice_PreviousTicks = 0;
         gRingBuffer = calloc(kRing_Buffer_Frame_Size * kNumber_Of_Channels, sizeof(Float32));
@@ -4428,7 +4308,6 @@ static OSStatus	BlackHole_GetZeroTimeStamp(AudioServerPlugInDriverRef inDriver, 
 	//	declare the local variables
 	OSStatus theAnswer = 0;
 	UInt64 theCurrentHostTime;
-	Float64 theHostTicksPerRingBuffer;
 	Float64 theAdjustedTicksPerRingBuffer;
 	Float64 theNextTickOffset;
 	UInt64 theNextHostTime;
@@ -4444,7 +4323,6 @@ static OSStatus	BlackHole_GetZeroTimeStamp(AudioServerPlugInDriverRef inDriver, 
 	theCurrentHostTime = mach_absolute_time();
 	
 	//	calculate the next host time
-	theHostTicksPerRingBuffer = gDevice_HostTicksPerFrame * ((Float64)kDevice_RingBufferSize);
     if (gClockSource_Value > 0) {
         theAdjustedTicksPerRingBuffer = gDevice_AdjustedTicksPerFrame * ((Float64)kDevice_RingBufferSize);
     }
@@ -4456,11 +4334,18 @@ static OSStatus	BlackHole_GetZeroTimeStamp(AudioServerPlugInDriverRef inDriver, 
     
 	theNextHostTime = gDevice_AnchorHostTime + ((UInt64)theNextTickOffset);
 	
-	//	go to the next time if the next host time is less than the current time
+	//	go to the next time if the next host time is less than the current time,
+	//	catching up every elapsed period if polling stalled
 	if(theNextHostTime <= theCurrentHostTime)
 	{
-		++gDevice_NumberTimeStamps;
-		gDevice_PreviousTicks = theNextTickOffset;
+		UInt64 thePeriodTicks = (UInt64)theAdjustedTicksPerRingBuffer;
+		UInt64 elapsedPeriods = 1;
+		if (thePeriodTicks > 0)
+		{
+			elapsedPeriods += (theCurrentHostTime - theNextHostTime) / thePeriodTicks;
+		}
+		gDevice_NumberTimeStamps += elapsedPeriods;
+		gDevice_PreviousTicks += elapsedPeriods * theAdjustedTicksPerRingBuffer;
 	}
 	
 	//	set the return values
@@ -4575,7 +4460,6 @@ static OSStatus	BlackHole_DoIOOperation(AudioServerPlugInDriverRef inDriver, Aud
     
     // Keep track of last outputSampleTime and the cleared buffer status.
     static Float64 lastOutputSampleTime = 0;
-    static Boolean isBufferClear = true;
     static Float64 lastWriteSampleTime = -1;
     static UInt32 lastWriteFrameSize = 0;
     
@@ -4588,12 +4472,6 @@ static OSStatus	BlackHole_DoIOOperation(AudioServerPlugInDriverRef inDriver, Aud
             // Clear the ioMainBuffer
             vDSP_vclr(ioMainBuffer, 1, inIOBufferFrameSize * kNumber_Of_Channels);
             
-            // Clear the ring buffer.
-            if (!isBufferClear)
-            {
-                vDSP_vclr(gRingBuffer, 1, kRing_Buffer_Frame_Size * kNumber_Of_Channels);
-                isBufferClear = true;
-            }
         }
         else
         {
@@ -4650,7 +4528,6 @@ static OSStatus	BlackHole_DoIOOperation(AudioServerPlugInDriverRef inDriver, Aud
         
         // Save the last output time.
         lastOutputSampleTime = inIOCycleInfo->mOutputTime.mSampleTime + inIOBufferFrameSize;
-        isBufferClear = false;
     }
 
 Done:
