@@ -1,0 +1,19 @@
+name: tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and run driver tests
+        run: |
+          clang -fblocks -g -O0 -Wall -framework CoreAudio -framework CoreFoundation -framework Accelerate BlackHoleTests/main.c -o "$RUNNER_TEMP/BlackHoleTests"
+          "$RUNNER_TEMP/BlackHoleTests"
+      - name: Build and run driver tests under AddressSanitizer
+        run: |
+          clang -fblocks -g -O0 -fsanitize=address -framework CoreAudio -framework CoreFoundation -framework Accelerate BlackHoleTests/main.c -o "$RUNNER_TEMP/BlackHoleTestsASan"
+          "$RUNNER_TEMP/BlackHoleTestsASan"

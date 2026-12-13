@@ -14,6 +14,9 @@ if [ ! -d BlackHole.xcodeproj ]; then
     exit 1
 fi
 
+scriptsDir=$(mktemp -d)
+trap 'rm -rf "$scriptsDir"' EXIT
+
 for channels in 2 16 64 128 256; do
 
 	# create script
@@ -25,14 +28,14 @@ file="/Library/Audio/Plug-Ins/HAL/BlackHole'$channels'ch.driver"
 if [ -d "$file" ] ; then
     sudo rm -R "$file"
     sudo killall coreaudiod
-fi' > Uninstaller/Scripts/postinstall
+fi' > "$scriptsDir/postinstall"
 
-	chmod 755 Uninstaller/Scripts/postinstall
+	chmod 755 "$scriptsDir/postinstall"
 
 	# Build .pkg
     packageName='Uninstaller/BlackHole'$channels'ch-Uninstaller.pkg'
 
-    pkgbuild --nopayload --scripts Uninstaller/Scripts --sign $devTeamID --identifier 'audio.existential.BlackHole'$channels'ch.Uninstaller' $packageName
+    pkgbuild --nopayload --scripts "$scriptsDir" --sign $devTeamID --identifier 'audio.existential.BlackHole'$channels'ch.Uninstaller' $packageName
 
     # Notarize and Staple
     if [ "$notarize" = true ]; then
@@ -64,5 +67,3 @@ fi' > Uninstaller/Scripts/postinstall
     fi
 
 done
-
-rm Uninstaller/Scripts/postinstall

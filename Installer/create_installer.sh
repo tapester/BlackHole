@@ -37,23 +37,42 @@ for channels in 2 8 16 64 128 256; do
     driverVartiantName=$driverName$ch
     bundleID="audio.existential.$driverVartiantName"
     
-    # Build
-    xcodebuild \
-      -project BlackHole.xcodeproj \
-      -configuration Release \
-      -target BlackHole CONFIGURATION_BUILD_DIR=build \
-      PRODUCT_BUNDLE_IDENTIFIER=$bundleID \
-      GCC_PREPROCESSOR_DEFINITIONS='$GCC_PREPROCESSOR_DEFINITIONS 
-      kNumber_Of_Channels='$channels' 
-      kPlugIn_BundleID=\"'$bundleID'\" 
-      kDriver_Name=\"'$driverName'\"'
+    # Build (fall back to a direct clang bundle build when Xcode is not installed)
+    if command -v xcodebuild >/dev/null 2>&1; then
+        xcodebuild \
+          -project BlackHole.xcodeproj \
+          -configuration Release \
+          -target BlackHole CONFIGURATION_BUILD_DIR=build \
+          PRODUCT_BUNDLE_IDENTIFIER=$bundleID \
+          GCC_PREPROCESSOR_DEFINITIONS='$GCC_PREPROCESSOR_DEFINITIONS 
+          kNumber_Of_Channels='$channels' 
+          kPlugIn_BundleID=\"'$bundleID'\" 
+          kDriver_Name=\"'$driverName'\"'
+    else
+        mkdir -p build/BlackHole.driver/Contents/MacOS build/BlackHole.driver/Contents/Resources
+        clang -bundle -fblocks -Os -mmacosx-version-min=12.0 \
+          -isysroot "$(xcrun --show-sdk-path)" \
+          -arch arm64 -arch x86_64 \
+          -DkNumber_Of_Channels=$channels \
+          -DkPlugIn_BundleID="\"$bundleID\"" \
+          -DkDriver_Name="\"$driverName\"" \
+          BlackHole/BlackHole.c \
+          -framework Accelerate -framework CoreAudio -framework CoreFoundation \
+          -o build/BlackHole.driver/Contents/MacOS/BlackHole
+        sed -e "s/\$(PRODUCT_BUNDLE_IDENTIFIER)/$bundleID/g" \
+            -e "s/\$(MARKETING_VERSION)/$version/g" \
+            -e 's/${EXECUTABLE_NAME}/BlackHole/g' \
+            -e 's/${PRODUCT_NAME}/BlackHole/g' \
+            BlackHole/BlackHole.plist > build/BlackHole.driver/Contents/Info.plist
+        cp BlackHole/BlackHole.icns build/BlackHole.driver/Contents/Resources/
+    fi
     
     # Generate a new UUID
     uuid=$(uuidgen)
     awk '{sub(/e395c745-4eea-4d94-bb92-46224221047c/,"'$uuid'")}1' build/BlackHole.driver/Contents/Info.plist > Temp.plist
     mv Temp.plist build/BlackHole.driver/Contents/Info.plist
     
-    mkdir Installer/root
+    mkdir -p Installer/root
     driverBundleName=$driverVartiantName.driver
     mv build/BlackHole.driver Installer/root/$driverBundleName
     rm -r build
@@ -81,6 +100,7 @@ for channels in 2 8 16 64 128 256; do
     # Create installer with productbuild
     cd Installer
     
+    : > distribution.xml
     echo "<?xml version=\"1.0\" encoding='utf-8'?>
     <installer-gui-script minSpecVersion='2'>
         <title>$driverName: Audio Loopback Driver ($ch) $version</title>
@@ -92,7 +112,7 @@ for channels in 2 8 16 64 128 256; do
         <options customize='never' require-scripts='false' hostArchitectures='x86_64,arm64'/>
         <volume-check>
             <allowed-os-versions>
-                <os-version min='10.10'/>
+                <os-version min='12.0'/>
             </allowed-os-versions>
         </volume-check>
         <choices-outline>
