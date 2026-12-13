@@ -135,8 +135,58 @@ int main(int argc, const char * argv[]) {
     assert(BlackHole_DoIOOperation(gAudioServerPlugInDriverRef, kObjectID_Device, kObjectID_Stream_Output, 0, kAudioServerPlugInIOOperationWriteMix, 4, &cycle, ioIn, NULL) == 0);
     assert(BlackHole_DoIOOperation(gAudioServerPlugInDriverRef, kObjectID_Device, kObjectID_Stream_Input, 0, kAudioServerPlugInIOOperationReadInput, 4, &cycle, ioOut, NULL) == 0);
     assert(ioOut[0] == 1 && ioOut[3] == 4);
+    // Second writer in the same cycle (mirror device) adds instead of replacing
+    Float32 ioIn2[8] = {100, 100, 100, 100, 100, 100, 100, 100};
+    assert(BlackHole_DoIOOperation(gAudioServerPlugInDriverRef, kObjectID_Device2, kObjectID_Stream_Output, 0, kAudioServerPlugInIOOperationWriteMix, 4, &cycle, ioIn2, NULL) == 0);
+    assert(BlackHole_DoIOOperation(gAudioServerPlugInDriverRef, kObjectID_Device, kObjectID_Stream_Input, 0, kAudioServerPlugInIOOperationReadInput, 4, &cycle, ioOut, NULL) == 0);
+    assert(ioOut[0] == 101 && ioOut[3] == 104);
     free(gRingBuffer);
     gRingBuffer = NULL;
+    
+    // Plug-in owned objects are Box then Device
+    address.mSelector = kAudioObjectPropertyOwnedObjects;
+    address.mScope = kAudioObjectPropertyScopeGlobal;
+    address.mElement = kAudioObjectPropertyElementMain;
+    BlackHole_GetPropertyDataSize(gAudioServerPlugInDriverRef, kObjectID_PlugIn, 0, &address, 0, NULL, &size);
+    assert(size == 8);
+    data = calloc(size, 1);
+    BlackHole_GetPropertyData(gAudioServerPlugInDriverRef, kObjectID_PlugIn, 0, &address, 0, NULL, size, &size, data);
+    assert(data[0] == kObjectID_Box);
+    assert(data[1] == kObjectID_Device);
+    free(data);
+    
+    // UID translation with correctly sized qualifier reaches the devices
+    CFStringRef deviceUID = get_device_uid();
+    CFStringRef qualifier = deviceUID;
+    AudioObjectID translated = 999;
+    address.mSelector = kAudioPlugInPropertyTranslateUIDToDevice;
+    assert(BlackHole_GetPropertyData(gAudioServerPlugInDriverRef, kObjectID_PlugIn, 0, &address, sizeof(CFStringRef), &qualifier, sizeof(translated), &size, &translated) == 0);
+    assert(translated == kObjectID_Device);
+    CFRelease(deviceUID);
+    
+    // Non-finite volume/pitch values are rejected and leave state unchanged
+    UInt32 numberChanged = 0;
+    AudioObjectPropertyAddress changedAddresses[2];
+    Float32 nanValue = nanf("");
+    address.mSelector = kAudioLevelControlPropertyScalarValue;
+    assert(BlackHole_SetControlPropertyData(gAudioServerPlugInDriverRef, kObjectID_Volume_Output_Master, 0, &address, 0, NULL, sizeof(Float32), &nanValue, &numberChanged, changedAddresses) != 0);
+    address.mSelector = kAudioLevelControlPropertyDecibelValue;
+    assert(BlackHole_SetControlPropertyData(gAudioServerPlugInDriverRef, kObjectID_Volume_Output_Master, 0, &address, 0, NULL, sizeof(Float32), &nanValue, &numberChanged, changedAddresses) != 0);
+    address.mSelector = kAudioStereoPanControlPropertyValue;
+    assert(BlackHole_SetControlPropertyData(gAudioServerPlugInDriverRef, kObjectID_Pitch_Adjust, 0, &address, 0, NULL, sizeof(Float32), &nanValue, &numberChanged, changedAddresses) != 0);
+    assert(gVolume_Master_Value == 1.0);
+    assert(gPitch_Adjust == 0.5);
+    
+    // Start/Stop pairing: underflow rejected, ring freed only when count reaches zero
+    assert(BlackHole_StopIO(gAudioServerPlugInDriverRef, kObjectID_Device, 0) != 0);
+    assert(BlackHole_StartIO(gAudioServerPlugInDriverRef, kObjectID_Device, 0) == 0);
+    assert(gRingBuffer != NULL);
+    assert(BlackHole_StartIO(gAudioServerPlugInDriverRef, kObjectID_Device2, 0) == 0);
+    assert(BlackHole_StopIO(gAudioServerPlugInDriverRef, kObjectID_Device, 0) == 0);
+    assert(gRingBuffer != NULL);
+    assert(BlackHole_StopIO(gAudioServerPlugInDriverRef, kObjectID_Device2, 0) == 0);
+    assert(gRingBuffer == NULL);
+    assert(BlackHole_StopIO(gAudioServerPlugInDriverRef, kObjectID_Device2, 0) != 0);
     
     return 0;
 }
