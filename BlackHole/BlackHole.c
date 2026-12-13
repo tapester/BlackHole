@@ -562,6 +562,10 @@ static UInt32 device_stream_list_size(AudioObjectPropertyScope scope, AudioObjec
 
 static UInt32 device_control_list_size(AudioObjectPropertyScope scope, AudioObjectID objectID) {
     
+    pthread_mutex_lock(&gPlugIn_StateMutex);
+    bool pitchEnabled = gPitch_Adjust_Enabled;
+    pthread_mutex_unlock(&gPlugIn_StateMutex);
+    
     switch (objectID) {
         case kObjectID_Device:
         {
@@ -569,7 +573,7 @@ static UInt32 device_control_list_size(AudioObjectPropertyScope scope, AudioObje
             UInt32 count = 0;
             for (UInt32 i = 0; i < kDevice_ObjectListSize; i++)
             {
-                count += (kDevice_ObjectList[i].type == kObjectType_Control && (kDevice_ObjectList[i].scope == scope || scope == kAudioObjectPropertyScopeGlobal));
+                count += (kDevice_ObjectList[i].type == kObjectType_Control && (pitchEnabled || kDevice_ObjectList[i].id != kObjectID_Pitch_Adjust) && (kDevice_ObjectList[i].scope == scope || scope == kAudioObjectPropertyScopeGlobal));
             }
 
             return count;
@@ -581,7 +585,7 @@ static UInt32 device_control_list_size(AudioObjectPropertyScope scope, AudioObje
             UInt32 count = 0;
             for (UInt32 i = 0; i < kDevice2_ObjectListSize; i++)
             {
-                count += (kDevice2_ObjectList[i].type == kObjectType_Control && (kDevice2_ObjectList[i].scope == scope || scope == kAudioObjectPropertyScopeGlobal));
+                count += (kDevice2_ObjectList[i].type == kObjectType_Control && (pitchEnabled || kDevice2_ObjectList[i].id != kObjectID_Pitch_Adjust) && (kDevice2_ObjectList[i].scope == scope || scope == kAudioObjectPropertyScopeGlobal));
             }
 
             return count;
@@ -2419,6 +2423,7 @@ static OSStatus	BlackHole_GetDevicePropertyData(AudioServerPlugInDriverRef inDri
 	//	declare the local variables
 	OSStatus theAnswer = 0;
 	UInt32 theNumberItemsToFetch;
+	UInt32 theNumberItemsFetched = 0;
 	UInt32 theItemIndex;
 	
 	//	check the arguments
@@ -2712,30 +2717,37 @@ static OSStatus	BlackHole_GetDevicePropertyData(AudioServerPlugInDriverRef inDri
             switch (inObjectID) {
                 case kObjectID_Device:
                     pthread_mutex_lock(&gPlugIn_StateMutex);
-                    for (UInt32 i = 0, k = 0; k < theNumberItemsToFetch; i++)
+                    for (UInt32 i = 0, k = 0; i < kDevice_ObjectListSize && k < theNumberItemsToFetch; i++)
                     {
-                        // TODO remove hack! There must be a better way than looking for a fixed i
-                        if ((kDevice_ObjectList[i].type == kObjectType_Control) && !(!gPitch_Adjust_Enabled && kDevice_ObjectList[i].id==kObjectID_Pitch_Adjust))
+                        if ((kDevice_ObjectList[i].type == kObjectType_Control) &&
+                            (kDevice_ObjectList[i].scope == inAddress->mScope || inAddress->mScope == kAudioObjectPropertyScopeGlobal) &&
+                            !(!gPitch_Adjust_Enabled && kDevice_ObjectList[i].id==kObjectID_Pitch_Adjust))
                         {
                             ((AudioObjectID*)outData)[k++] = kDevice_ObjectList[i].id;
                         }
+                        theNumberItemsFetched = k;
                     }
                     pthread_mutex_unlock(&gPlugIn_StateMutex);
                     break;
 
                 case kObjectID_Device2:
-                    for (UInt32 i = 0, k = 0; k < theNumberItemsToFetch; i++)
+                    pthread_mutex_lock(&gPlugIn_StateMutex);
+                    for (UInt32 i = 0, k = 0; i < kDevice2_ObjectListSize && k < theNumberItemsToFetch; i++)
                     {
-                        if ((kDevice_ObjectList[i].type == kObjectType_Control) && !(!gPitch_Adjust_Enabled && kDevice_ObjectList[i].id==kObjectID_Pitch_Adjust))
+                        if ((kDevice2_ObjectList[i].type == kObjectType_Control) &&
+                            (kDevice2_ObjectList[i].scope == inAddress->mScope || inAddress->mScope == kAudioObjectPropertyScopeGlobal) &&
+                            !(!gPitch_Adjust_Enabled && kDevice2_ObjectList[i].id==kObjectID_Pitch_Adjust))
                         {
                             ((AudioObjectID*)outData)[k++] = kDevice2_ObjectList[i].id;
                         }
+                        theNumberItemsFetched = k;
                     }
+                    pthread_mutex_unlock(&gPlugIn_StateMutex);
                     break;
             }
 
 			//	report how much we wrote
-			*outDataSize = theNumberItemsToFetch * sizeof(AudioObjectID);
+			*outDataSize = theNumberItemsFetched * sizeof(AudioObjectID);
 			break;
 
 		case kAudioDevicePropertySafetyOffset:
@@ -4346,6 +4358,12 @@ static OSStatus	BlackHole_StartIO(AudioServerPlugInDriverRef inDriver, AudioObje
         gDevice_AnchorHostTime = mach_absolute_time();
         gDevice_PreviousTicks = 0;
         gRingBuffer = calloc(kRing_Buffer_Frame_Size * kNumber_Of_Channels, sizeof(Float32));
+        if (gRingBuffer == NULL)
+        {
+            pthread_mutex_unlock(&gPlugIn_StateMutex);
+            theAnswer = kAudioHardwareUnspecifiedError;
+            goto Done;
+        }
     }
     
     
@@ -4525,7 +4543,7 @@ static OSStatus	BlackHole_DoIOOperation(AudioServerPlugInDriverRef inDriver, Aud
 {
 	//	This is called to actually perform a given operation. 
 	
-	#pragma unused(inClientID, inIOCycleInfo, ioSecondaryBuffer, inDeviceObjectID)
+	#pragma unused(inClientID, ioSecondaryBuffer, inDeviceObjectID)
 	
 	//	declare the local variables
 	OSStatus theAnswer = 0;
@@ -4534,6 +4552,10 @@ static OSStatus	BlackHole_DoIOOperation(AudioServerPlugInDriverRef inDriver, Aud
 	FailWithAction(inDriver != gAudioServerPlugInDriverRef, theAnswer = kAudioHardwareBadObjectError, Done, "BlackHole_DoIOOperation: bad driver reference");
 	FailWithAction(inDeviceObjectID != kObjectID_Device && inDeviceObjectID != kObjectID_Device2, theAnswer = kAudioHardwareBadObjectError, Done, "BlackHole_DoIOOperation: bad device ID");
 	FailWithAction((inStreamObjectID != kObjectID_Stream_Input) && (inStreamObjectID != kObjectID_Stream_Output), theAnswer = kAudioHardwareBadObjectError, Done, "BlackHole_DoIOOperation: bad stream ID");
+	FailWithAction(inIOCycleInfo == NULL, theAnswer = kAudioHardwareIllegalOperationError, Done, "BlackHole_DoIOOperation: no IO cycle info");
+	FailWithAction(ioMainBuffer == NULL, theAnswer = kAudioHardwareIllegalOperationError, Done, "BlackHole_DoIOOperation: no IO buffer");
+	FailWithAction(gRingBuffer == NULL, theAnswer = kAudioHardwareIllegalOperationError, Done, "BlackHole_DoIOOperation: no ring buffer");
+	FailWithAction(inIOBufferFrameSize > kRing_Buffer_Frame_Size, theAnswer = kAudioHardwareIllegalOperationError, Done, "BlackHole_DoIOOperation: IO buffer frame size exceeds ring buffer");
 
     // Calculate the ring buffer offsets and splits.
     UInt64 mSampleTime = inOperationID == kAudioServerPlugInIOOperationReadInput ? inIOCycleInfo->mInputTime.mSampleTime : inIOCycleInfo->mOutputTime.mSampleTime;
